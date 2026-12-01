@@ -1,5 +1,6 @@
-const WA_NUMBER    = '5491123989353';
-const BACKEND_URL  = 'https://catalogo-lasjoaquinas-backend.onrender.com';
+const WA_NUMBER        = '5491123989353';
+const BACKEND_URL      = 'https://catalogo-lasjoaquinas-backend.onrender.com';
+const MIN_ORDER_AMOUNT = 80000;
 
 let allProducts      = [];
 let filteredProducts = [];
@@ -298,6 +299,10 @@ function updateCarouselUI() {
 
 let modalQty = {};
 
+function getAvailableVariants() {
+  return (currentProduct?.variants || []).filter(v => Number(v.stock) > 0);
+}
+
 function openModal(productId) {
   const p = allProducts.find(x => x.id === productId);
   if (!p) return;
@@ -312,16 +317,41 @@ function openModal(productId) {
   const priceRow = document.getElementById('modal-price-row');
   priceRow.innerHTML = `<span class="modal-price-transfer">${formatPrice(p.price)}</span>`;
 
+  const customCurveInput = document.getElementById('curve-custom-input');
+  if (customCurveInput) {
+    customCurveInput.value = '';
+    customCurveInput.classList.remove('active');
+  }
+  const assortmentInput = document.getElementById('assortment-input');
+  if (assortmentInput) assortmentInput.value = '';
+  const assortmentBtn = document.getElementById('assortment-btn');
+  if (assortmentBtn) assortmentBtn.disabled = true;
+  setQuickBuyNote('');
+
   renderModalVariants();
+  syncCurveHighlight();
   updateModalBtn();
 
   document.getElementById('product-modal').classList.add('open');
   document.getElementById('overlay').classList.add('open');
 }
 
+function setQuickBuyNote(msg) {
+  const note = document.getElementById('quick-buy-note');
+  if (!note) return;
+  if (msg) {
+    note.textContent = msg;
+    note.style.display = 'block';
+  } else {
+    note.textContent = '';
+    note.style.display = 'none';
+  }
+}
+
 function renderModalVariants() {
   const p = currentProduct;
   const section = document.getElementById('modal-variants-section');
+  const quickBuyBox = document.getElementById('quick-buy-box');
 
   if (!p.variants || p.variants.length === 0) {
     section.style.display = 'none';
@@ -329,6 +359,9 @@ function renderModalVariants() {
   }
 
   section.style.display = 'block';
+  if (quickBuyBox) {
+    quickBuyBox.style.display = getAvailableVariants().length > 0 ? 'block' : 'none';
+  }
 
   const groups = [];
   const groupIndex = {};
@@ -347,16 +380,21 @@ function renderModalVariants() {
       ${g.variants.map(v => {
         const hasStock = Number(v.stock) > 0;
         const qty = modalQty[v.id] || 0;
+        const unitPrice = v.price ?? p.price;
         return `
-          <div class="size-row ${!hasStock ? 'no-stock' : ''}">
+          <div class="size-row ${!hasStock ? 'no-stock' : ''}" id="srow-${v.id}">
             <div>
               <div class="size-name">${v.size || 'Único'}</div>
               ${!hasStock ? `<div class="size-stock-note">Sin stock</div>` : ''}
             </div>
-            <div class="qty-stepper">
-              <button class="qty-btn" onclick="modalQtyChange(${v.id}, -1)" ${(!hasStock || qty <= 0) ? 'disabled' : ''}>−</button>
-              <span class="qty-value" id="mqty-${v.id}">${qty}</span>
-              <button class="qty-btn" onclick="modalQtyChange(${v.id}, 1)" ${(!hasStock || qty >= v.stock) ? 'disabled' : ''}>+</button>
+            <div class="size-row-right">
+              <span class="size-unit-price">${formatPrice(unitPrice)} c/u</span>
+              <div class="qty-stepper">
+                <button class="qty-btn" id="mminus-${v.id}" onclick="modalQtyChange(${v.id}, -1)" ${(!hasStock || qty <= 0) ? 'disabled' : ''}>−</button>
+                <span class="qty-value" id="mqty-${v.id}">${qty}</span>
+                <button class="qty-btn" id="mplus-${v.id}" onclick="modalQtyChange(${v.id}, 1)" ${(!hasStock || qty >= v.stock) ? 'disabled' : ''}>+</button>
+              </div>
+              <button type="button" class="row-clear-btn" id="mclear-${v.id}" onclick="modalQtySet(${v.id}, 0)" ${(!hasStock || qty <= 0) ? 'disabled' : ''} title="Quitar">×</button>
             </div>
           </div>`;
       }).join('')}
@@ -364,35 +402,212 @@ function renderModalVariants() {
   `).join('');
 }
 
-function modalQtyChange(variantId, dir) {
-  const v = currentProduct.variants.find(x => x.id === variantId);
+function syncVariantRowUI(variantId) {
+  const v = currentProduct?.variants.find(x => x.id === variantId);
   if (!v) return;
+  const hasStock = Number(v.stock) > 0;
+  const qty = modalQty[variantId] || 0;
+
+  const qtyEl = document.getElementById(`mqty-${variantId}`);
+  const minusBtn = document.getElementById(`mminus-${variantId}`);
+  const plusBtn = document.getElementById(`mplus-${variantId}`);
+  const clearBtn = document.getElementById(`mclear-${variantId}`);
+
+  if (qtyEl) qtyEl.textContent = qty;
+  if (minusBtn) minusBtn.disabled = !hasStock || qty <= 0;
+  if (plusBtn) plusBtn.disabled = !hasStock || qty >= Number(v.stock);
+  if (clearBtn) clearBtn.disabled = !hasStock || qty <= 0;
+}
+
+function syncAllModalRowsUI() {
+  (currentProduct?.variants || []).forEach(v => syncVariantRowUI(v.id));
+}
+
+function modalQtySet(variantId, nextQty) {
+  const v = currentProduct?.variants.find(x => x.id === variantId);
+  if (!v) return;
+  const maxStock = Math.max(0, Number(v.stock) || 0);
+  modalQty[variantId] = Math.max(0, Math.min(maxStock, nextQty));
+  setQuickBuyNote('');
+  syncVariantRowUI(variantId);
+  syncCurveHighlight();
+  updateModalBtn();
+}
+
+function modalQtyChange(variantId, dir) {
   const current = modalQty[variantId] || 0;
-  const next = Math.max(0, Math.min(v.stock, current + dir));
-  modalQty[variantId] = next;
+  modalQtySet(variantId, current + dir);
+}
 
-  document.getElementById(`mqty-${variantId}`).textContent = next;
+function applyCurve(multiplier) {
+  const n = parseInt(multiplier, 10);
+  if (!Number.isFinite(n) || n < 1) return;
+  const avail = getAvailableVariants();
+  if (avail.length === 0) return;
 
-  const row = document.getElementById(`mqty-${variantId}`).closest('.qty-stepper');
-  const [minusBtn, , plusBtn] = row.querySelectorAll('button, span');
-  minusBtn.disabled = next <= 0;
-  plusBtn.disabled  = next >= v.stock;
+  modalQty = {};
+  let capped = false;
+  avail.forEach(v => {
+    const stock = Number(v.stock);
+    if (stock < n) capped = true;
+    modalQty[v.id] = Math.min(stock, n);
+  });
 
+  const customInput = document.getElementById('curve-custom-input');
+  if (customInput && n <= 3) {
+    customInput.value = '';
+  }
+
+  setQuickBuyNote(capped ? 'Algunos talles se ajustaron al stock disponible.' : '');
+  syncAllModalRowsUI();
+  syncCurveHighlight(n);
+  updateModalBtn();
+}
+
+function applyCustomCurve(rawVal) {
+  const cleaned = String(rawVal).replace(/\D/g, '');
+  const customInput = document.getElementById('curve-custom-input');
+  if (customInput && customInput.value !== cleaned) {
+    customInput.value = cleaned;
+  }
+  const n = parseInt(cleaned, 10);
+  if (!Number.isFinite(n) || n < 1) {
+    if (customInput) customInput.classList.remove('active');
+    return;
+  }
+  applyCurve(n);
+}
+
+function syncCurveHighlight(forcedCurve = null) {
+  const avail = getAvailableVariants();
+  const btns = document.querySelectorAll('.curve-btn');
+  const customInput = document.getElementById('curve-custom-input');
+
+  let matchedCurve = forcedCurve;
+  if (matchedCurve === null && avail.length > 0) {
+    const firstQty = modalQty[avail[0].id] || 0;
+    if (firstQty > 0 && avail.every(v => (modalQty[v.id] || 0) === firstQty)) {
+      matchedCurve = firstQty;
+    }
+  }
+
+  btns.forEach(btn => {
+    const val = Number(btn.dataset.curve);
+    btn.classList.toggle('active', matchedCurve === val);
+  });
+
+  if (customInput) {
+    const customActive = matchedCurve !== null && matchedCurve > 3;
+    customInput.classList.toggle('active', customActive);
+    if (customActive && Number(customInput.value) !== matchedCurve) {
+      customInput.value = String(matchedCurve);
+    }
+  }
+}
+
+function updateAssortmentBtn() {
+  const input = document.getElementById('assortment-input');
+  const btn = document.getElementById('assortment-btn');
+  if (!input || !btn) return;
+  const cleaned = input.value.replace(/\D/g, '');
+  if (input.value !== cleaned) input.value = cleaned;
+  const n = parseInt(cleaned, 10);
+  btn.disabled = !(Number.isFinite(n) && n >= 1);
+}
+
+function distributeAssortment() {
+  const input = document.getElementById('assortment-input');
+  const target = parseInt(input?.value || '', 10);
+  if (!Number.isFinite(target) || target < 1) return;
+
+  const avail = getAvailableVariants();
+  if (avail.length === 0) return;
+
+  const totalStock = avail.reduce((s, v) => s + Number(v.stock), 0);
+  let remaining = Math.min(target, totalStock);
+  const counts = new Array(avail.length).fill(0);
+
+  // Primera pasada: 1 unidad por variante de inicio a fin (ej. 5 en 5 => 1,1,1,1,1)
+  for (let i = 0; i < avail.length && remaining > 0; i++) {
+    if (counts[i] < Number(avail[i].stock)) {
+      counts[i]++;
+      remaining--;
+    }
+  }
+
+  // Unidades restantes: repartir desde el final hacia atrás (ej. 5 en 3 => 1, 2, 2)
+  while (remaining > 0) {
+    let progressed = false;
+    for (let i = avail.length - 1; i >= 0 && remaining > 0; i--) {
+      if (counts[i] < Number(avail[i].stock)) {
+        counts[i]++;
+        remaining--;
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+
+  modalQty = {};
+  avail.forEach((v, idx) => {
+    modalQty[v.id] = counts[idx];
+  });
+
+  if (target > totalStock) {
+    setQuickBuyNote(`Stock máximo disponible: ${totalStock} uds.`);
+  } else {
+    setQuickBuyNote('');
+  }
+
+  syncAllModalRowsUI();
+  syncCurveHighlight();
+  updateModalBtn();
+}
+
+function clearModalSelection() {
+  modalQty = {};
+  const customInput = document.getElementById('curve-custom-input');
+  if (customInput) {
+    customInput.value = '';
+    customInput.classList.remove('active');
+  }
+  const assortmentInput = document.getElementById('assortment-input');
+  if (assortmentInput) assortmentInput.value = '';
+  const assortmentBtn = document.getElementById('assortment-btn');
+  if (assortmentBtn) assortmentBtn.disabled = true;
+  setQuickBuyNote('');
+  syncAllModalRowsUI();
+  syncCurveHighlight();
   updateModalBtn();
 }
 
 function updateModalBtn() {
   const btn = document.getElementById('modal-add-btn');
-  const variantsConStock = currentProduct?.variants.filter(v => Number(v.stock) > 0) || [];
+  const unitsEl = document.getElementById('modal-total-units');
+  const priceEl = document.getElementById('modal-total-price');
+  const variantsConStock = getAvailableVariants();
 
   if (variantsConStock.length === 0) {
+    if (unitsEl) unitsEl.textContent = '0 unidades';
+    if (priceEl) priceEl.textContent = formatPrice(0);
     btn.textContent = 'Sin stock disponible';
     btn.disabled = true;
     btn.classList.remove('added');
     return;
   }
 
-  const totalQty = Object.values(modalQty).reduce((a, b) => a + b, 0);
+  let totalQty = 0;
+  let totalPrice = 0;
+  (currentProduct?.variants || []).forEach(v => {
+    const qty = modalQty[v.id] || 0;
+    if (qty > 0) {
+      totalQty += qty;
+      totalPrice += qty * (v.price ?? currentProduct.price);
+    }
+  });
+
+  if (unitsEl) unitsEl.textContent = `${totalQty} unidad${totalQty !== 1 ? 'es' : ''}`;
+  if (priceEl) priceEl.textContent = formatPrice(totalPrice);
 
   if (totalQty > 0) {
     btn.textContent = `Agregar al pedido (${totalQty})`;
@@ -416,16 +631,19 @@ function addFromModal() {
     if (!v) return;
     const cartKey = `${currentProduct.id}-${v.id}`;
     const existing = cart.find(c => c.cartKey === cartKey);
+    const maxStock = Number(v.stock) || 0;
     if (existing) {
-      existing.qty += qty;
+      existing.qty = Math.min(maxStock || (existing.qty + qty), existing.qty + qty);
+      existing.stock = maxStock;
     } else {
       cart.push({
         cartKey,
         id:      currentProduct.id,
         name:    currentProduct.name,
         variant: v.name || 'Único',
-        price:   currentProduct.price,
+        price:   v.price ?? currentProduct.price,
         image:   currentProduct.image,
+        stock:   maxStock,
         qty
       });
     }
@@ -446,6 +664,10 @@ function closeModal() {
   modalQty = {};
 }
 
+function getCartTotal() {
+  return cart.reduce((s, c) => s + c.price * c.qty, 0);
+}
+
 function updateCartUI() {
   document.getElementById('cart-count').textContent = cart.reduce((s, c) => s + c.qty, 0);
 }
@@ -464,6 +686,14 @@ function closeCart() {
 }
 
 function goToStep(n) {
+  if (n === 2) {
+    const total = getCartTotal();
+    if (cart.length === 0 || total < MIN_ORDER_AMOUNT) {
+      const falta = Math.max(0, MIN_ORDER_AMOUNT - total);
+      alert(`El mínimo de compra mayorista es de ${formatPrice(MIN_ORDER_AMOUNT)}.${falta > 0 ? ` Te faltan ${formatPrice(falta)}.` : ''}`);
+      return;
+    }
+  }
   document.querySelectorAll('.cart-step').forEach(s => s.classList.remove('active'));
   document.querySelectorAll('.step-tab').forEach(t => t.classList.remove('active'));
   document.getElementById(`cart-step-${n}`).classList.add('active');
@@ -477,8 +707,9 @@ function renderCartStep1() {
   const list   = document.getElementById('cart-items-list');
   const footer = document.getElementById('cart-footer-1');
   if (cart.length === 0) {
-    list.innerHTML = `<div class="cart-empty-msg"><span class="emoji">🛒</span>Tu pedido está vacío.</div>`;
-    footer.style.display = 'none'; return;
+    list.innerHTML = `<div class="cart-empty-msg"><span class="emoji">🛒</span>Tu pedido está vacío.<br><small>Compra mínima mayorista: ${formatPrice(MIN_ORDER_AMOUNT)}</small></div>`;
+    footer.style.display = 'none';
+    return;
   }
   footer.style.display = 'block';
   list.innerHTML = cart.map(item => `
@@ -491,18 +722,45 @@ function renderCartStep1() {
         <div class="cart-item-controls">
           <button class="qty-btn" onclick="changeQty('${item.cartKey}', -1)">−</button>
           <span class="qty-val">${item.qty}</span>
-          <button class="qty-btn" onclick="changeQty('${item.cartKey}', 1)">+</button>
+          <button class="qty-btn" onclick="changeQty('${item.cartKey}', 1)" ${(item.stock && item.qty >= item.stock) ? 'disabled' : ''}>+</button>
           <button class="remove-btn" onclick="removeFromCart('${item.cartKey}')">🗑</button>
         </div>
       </div>
     </div>`).join('');
-  document.getElementById('cart-total-price').textContent = formatPrice(cart.reduce((s, c) => s + c.price * c.qty, 0));
+
+  const total    = getCartTotal();
+  const meetsMin = total >= MIN_ORDER_AMOUNT;
+  const falta    = Math.max(0, MIN_ORDER_AMOUNT - total);
+  const pct      = Math.min(100, Math.round((total / MIN_ORDER_AMOUNT) * 100));
+
+  document.getElementById('cart-total-price').textContent = formatPrice(total);
+
+  const banner   = document.getElementById('min-order-banner');
+  const textEl   = document.getElementById('min-order-text');
+  const fillEl   = document.getElementById('min-order-progress-fill');
+  const nextBtn  = document.getElementById('next-step-btn');
+
+  if (banner && textEl && fillEl) {
+    banner.className = `min-order-banner ${meetsMin ? 'met' : 'pending'}`;
+    textEl.textContent = meetsMin
+      ? `✓ Alcanzaste el mínimo de compra mayorista (${formatPrice(MIN_ORDER_AMOUNT)})`
+      : `Compra mínima mayorista: ${formatPrice(MIN_ORDER_AMOUNT)} · Te faltan ${formatPrice(falta)}`;
+    fillEl.style.width = `${pct}%`;
+  }
+  if (nextBtn) {
+    nextBtn.disabled = !meetsMin;
+    nextBtn.textContent = meetsMin
+      ? 'Continuar con mis datos →'
+      : `Mínimo de compra: ${formatPrice(MIN_ORDER_AMOUNT)}`;
+  }
 }
 
 function changeQty(cartKey, delta) {
   const item = cart.find(c => c.cartKey === cartKey);
   if (!item) return;
-  item.qty += delta;
+  const next = item.qty + delta;
+  if (item.stock && delta > 0 && next > item.stock) return;
+  item.qty = next;
   if (item.qty <= 0) cart = cart.filter(c => c.cartKey !== cartKey);
   updateCartUI();
   renderCartStep1();
@@ -515,7 +773,7 @@ function removeFromCart(cartKey) {
 }
 
 function renderOrderSummary() {
-  const total   = cart.reduce((s, c) => s + c.price * c.qty, 0);
+  const total   = getCartTotal();
   const summary = document.getElementById('order-summary');
   summary.innerHTML = `
     <div class="order-summary-title">Productos seleccionados</div>
@@ -525,6 +783,9 @@ function renderOrderSummary() {
         <span>${formatPrice(item.price * item.qty)}</span>
       </div>`).join('')}
     <div class="order-summary-item"><span>Total estimado</span><span>${formatPrice(total)}</span></div>`;
+
+  const waBtn = document.getElementById('wa-send-btn');
+  if (waBtn) waBtn.disabled = total < MIN_ORDER_AMOUNT;
 }
 
 function selectDelivery(mode) {
@@ -534,18 +795,56 @@ function selectDelivery(mode) {
   document.getElementById('address-fields').classList.toggle('show', mode === 'envio');
 }
 
+function sanitizePhoneInput(input) {
+  const digits = input.value.replace(/\D/g, '');
+  if (input.value !== digits) {
+    input.value = digits;
+  }
+  const telError = document.getElementById('tel-error');
+  if (digits.length === 0 || /^\d{7,15}$/.test(digits)) {
+    input.classList.remove('input-error');
+    if (telError) {
+      telError.textContent = '';
+      telError.classList.remove('show');
+    }
+  }
+}
+
 function sendToWhatsApp() {
+  const total = getCartTotal();
+  if (cart.length === 0 || total < MIN_ORDER_AMOUNT) {
+    const falta = Math.max(0, MIN_ORDER_AMOUNT - total);
+    alert(`El mínimo de compra mayorista es de ${formatPrice(MIN_ORDER_AMOUNT)}.${falta > 0 ? ` Te faltan ${formatPrice(falta)}.` : ''}`);
+    goToStep(1);
+    return;
+  }
+
   const nombre   = document.getElementById('f-nombre').value.trim();
   const apellido = document.getElementById('f-apellido').value.trim();
-  const tel      = document.getElementById('f-tel').value.trim();
+  const telInput = document.getElementById('f-tel');
+  const tel      = telInput.value.replace(/\D/g, '');
+  telInput.value = tel;
+  const telError = document.getElementById('tel-error');
+
   if (!nombre || !apellido || !tel) { alert('Completá nombre, apellido y teléfono.'); return; }
+
+  if (!/^\d{7,15}$/.test(tel)) {
+    telInput.classList.add('input-error');
+    if (telError) {
+      telError.textContent = 'Ingresá solo números (entre 7 y 15 dígitos).';
+      telError.classList.add('show');
+    }
+    telInput.focus();
+    alert('El teléfono debe contener solo números (entre 7 y 15 dígitos).');
+    return;
+  }
+
   if (deliveryMode === 'envio') {
     const calle  = document.getElementById('f-calle').value.trim();
     const ciudad = document.getElementById('f-ciudad').value.trim();
     const prov   = document.getElementById('f-provincia').value.trim();
     if (!calle || !ciudad || !prov) { alert('Completá la dirección de envío.'); return; }
   }
-  const total = cart.reduce((s, c) => s + c.price * c.qty, 0);
   const lines = cart.map(item => `  - ${item.name} - ${item.variant} (x${item.qty}) - ${formatPrice(item.price * item.qty)}`);
   let entrega = '';
   if (deliveryMode === 'envio') {
@@ -577,7 +876,12 @@ function sendToWhatsApp() {
   updateCartUI();
   document.getElementById('f-nombre').value    = '';
   document.getElementById('f-apellido').value  = '';
-  document.getElementById('f-tel').value       = '';
+  telInput.value                               = '';
+  telInput.classList.remove('input-error');
+  if (telError) {
+    telError.textContent = '';
+    telError.classList.remove('show');
+  }
   document.getElementById('f-calle').value     = '';
   document.getElementById('f-piso').value      = '';
   document.getElementById('f-cp').value        = '';
