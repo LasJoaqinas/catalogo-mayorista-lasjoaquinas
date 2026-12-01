@@ -108,7 +108,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px; }
 .curve-custom-input::-webkit-outer-spin-button,
 .assortment-input::-webkit-inner-spin-button,
 .assortment-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-.curve-custom-input, .assortment-input { -moz-appearance: textfield; }
+.curve-custom-input, .assortment-input { -moz-appearance: textfield; appearance: textfield; }
 .assortment-controls { display: flex; align-items: center; gap: 6px; }
 .assortment-input { width: 66px; height: 34px; border-radius: 8px; border: 1.5px solid var(--border); background: var(--surface); font-size: 13px; font-weight: 600; text-align: center; outline: none; padding: 0 6px; font-family: 'Inter', sans-serif; }
 .assortment-input:focus { border-color: var(--accent); }

@@ -1,6 +1,6 @@
 const WA_NUMBER        = '5491123989353';
 const BACKEND_URL      = 'https://catalogo-lasjoaquinas-backend.onrender.com';
-const MIN_ORDER_AMOUNT = 80000;
+const MIN_ORDER_AMOUNT = 60000;
 
 let allProducts      = [];
 let filteredProducts = [];
